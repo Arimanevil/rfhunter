@@ -1,6 +1,6 @@
-# RFHunter V4.0
+# RFHunter V4.02 — maintenance revision
 
-This project is an RF Signal Scanner built using an ESP32, AD8317 RF detector, and various other components. It's designed to detect and measure RF signals in the environment and display the signal strength on an OLED display. It's useful to find hidden cameras, wiretapping devices, and other RF-enabled devices.
+This project is an RF Signal Scanner built using an ESP32, AD8317 RF detector, and various other components. It's designed to detect and measure RF signals in the environment and display the signal strength on an OLED display. It reports relative RF activity; it cannot identify the source, establish the presence or absence of a camera, or measure calibrated RF power.
 
 <center><img src="v4.gif" alt="RFHunter V4.0" width="50%">
 </center>
@@ -56,88 +56,39 @@ I listed the Amazon links in the .cpp file if you want to buy the parts. These a
 7. Piezo Buzzer
 8. Power Switch
 
-## Build Process
+## Build and hardware safety
 
-1. Assemble the power circuit:
-   - Connect the battery to the TP4056 charge controller
-   - Connect the out from theTP4056 output to the power switch
-   - Connect the power switch output to the ESP32 5v VIN and boost converter input
-   - Adjust the boost converter output to 9V
+The original build and wiring instructions contain conflicting power-circuit descriptions. They have been withdrawn pending verification against the exact board variants and manufacturers' specifications. Do not treat the original wiring as a validated electrical schematic.
 
-  > Make sure the boost converter is set to 9V. If you don't have a boost converter, you can use a 9V battery.
+Before connecting power, have the power circuit, battery protection, charging arrangement, and all voltage limits verified by a qualified person. The bare AD8317 and a regulator-equipped module are not interchangeable.
 
-  > Make sure you use the 5V VIN and not the 3.3V VIN.
+Firmware build (no hardware connection required):
 
-2. Connect the AD8317 RF detector:
-   - Power the AD8317 with the 9V output from the boost converter
-   - Connect the VOUT pin to ESP32 GPIO 34
+```sh
+git clone https://github.com/Arimanevil/rfhunter.git
+cd rfhunter
+pio run
+```
 
-3. Set up the OLED display:
-   - Connect VCC to ESP32 3.3V
-   - Connect GND to ESP32 GND
-   - Connect SDA to ESP32 GPIO 21
-   - Connect SCL to ESP32 GPIO 22
+## Maintenance changes
 
-4. Connect the potentiometer:
-   - Connect VCC to ESP32 3.3V
-   - Connect GND to ESP32 GND
-   - Connect the wiper to ESP32 GPIO 35
+- OLED startup checks for an I2C acknowledgement and guards subsequent display accesses.
+- The ten display bars fit the 128-pixel screen and no longer overlap the text.
+- Raw ADC counts and relative indication replace unsupported voltage and dBm estimates.
+- The original RF calculation and buzzer behavior remain unchanged.
 
-5. Connect the piezo buzzer:
-   - Connect the positive terminal to ESP32 GPIO 5
-   - Connect the negative terminal to ESP32 GND
+## Firmware validation checklist
 
-6. Flash the ESP32 with the provided code:
-
-   ```
-   git clone https://github.com/ramborogers/rfhunter.git
-   cd rfhunter
-   pio run -t upload
-   ```
-   >**You shouldn't need to change any of the code.**
-
-7. Snap the case together
-
-<img src= finalv4.jpg>
-
-## Wiring Instructions
-
-Wiring Guide for RFHunter:
-
-### Power Circuit:
-1. Battery (3.7V) positive terminal -> Power Switch
-2. Power Switch -> TP4056 Charge Controller (B+)
-3.TP4056 OUT+ -> ESP32 VIN and Boost Converter IN+
-4. Boost Converter OUT+ (adjusted to 9V) -> AD8317 VCC
-5. Battery negative terminal -> TP4056 B- and ESP32 GND and Boost Converter IN-
-6. Boost Converter OUT- -> AD8317 GND
-
-### Signal and Control:
-
-7. AD8317 VOUT -> ESP32 GPIO 34 (RF_SENSOR_PIN)
-8. Potentiometer VCC -> ESP32 3.3V
-9. Potentiometer GND -> ESP32 GND
-Potentiometer Wiper -> ESP32 GPIO 35 (POT_PIN)
-10. OLED Display VCC -> ESP32 3.3V
-11. OLED Display GND -> ESP32 GND
-12. OLED Display SDA -> ESP32 GPIO 21 (OLED_SDA)
-13. OLED Display SCL -> ESP32 GPIO 22 (OLED_SCL)
-14. Piezo Buzzer positive -> ESP32 GPIO 5 (BUZZER_PIN)
-15. Piezo Buzzer negative -> ESP32 GND
-
-## Notes:
-
-- The power switch controls the main power flow from the battery.
-- The TP4056 charge controller manages battery charging and protection.
-- The boost converter steps up the 3.3V from the battery to 9V for the AD8317 sensor.
-- All GND connections should be common.
-Double-check all connections and voltage levels before powering on.
-
+- Compile successfully with PlatformIO.
+- Verify the display layout on a correctly assembled device.
+- Check that a missing OLED does not cause invalid display-buffer access.
+- Verify raw ADC readings and relative indication are labeled correctly.
+- Confirm the existing control and buzzer behavior has not regressed.
 
 ## Usage
 
-1. Power on the device using the power switch
-2. The OLED display will show the current RF signal strength
+1. Power on only after hardware wiring and voltage limits have been verified.
+2. The OLED display shows a relative RF indication, not calibrated dBm.
 3. Use the potentiometer to adjust the sensitivity
 4. The piezo buzzer will sound when strong RF signals are detected
 
