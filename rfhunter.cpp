@@ -2,11 +2,10 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include <math.h>
 
 /*
 
-RFHunter V4.01
+RFHunter V4.02 (community maintenance revision)
 
 Code is property of Matthew Rogers, 2024 matthewrogers.org
 This code is free to use under the GNU GPLv3 license.
@@ -39,35 +38,7 @@ Consumables and Tools
 3. Wire Stripper - https://www.amazon.com/gp/product/B0B4J8C8FD
 */
 
-/*
-Wiring Guide for RF Signal Scanner:
-
-Power Circuit:
-1. Battery (3.7V) positive terminal -> Power Switch
-2. Power Switch -> ESP32 5v VIN and Boost Converter IN+
-4. Boost Converter OUT+ (adjusted to 9V) -> AD8317 VCC
-5. Battery negative terminal -> TP4056 B- and ESP32 GND and Boost Converter IN-
-6. Boost Converter OUT- -> AD8317 GND
-
-Signal and Control:
-7. AD8317 VOUT -> ESP32 GPIO 34 (RF_SENSOR_PIN)
-8. Potentiometer VCC -> ESP32 3.3V
-9. Potentiometer GND -> ESP32 GND
-10. Potentiometer Wiper -> ESP32 GPIO 35 (POT_PIN)
-11. OLED Display VCC -> ESP32 3.3V
-12. OLED Display GND -> ESP32 GND
-13. OLED Display SDA -> ESP32 GPIO 21 (OLED_SDA)
-14. OLED Display SCL -> ESP32 GPIO 22 (OLED_SCL)
-15. Piezo Buzzer positive -> ESP32 GPIO 5 (BUZZER_PIN)
-16. Piezo Buzzer negative -> ESP32 GND
-
-Notes:
-- The power switch controls the main power flow from the battery.
-- The TP4056 charge controller manages battery charging and protection.
-- The boost converter steps up the 3.3V from the battery to 9V for the AD8317 sensor.
-- All GND connections should be common.
-- Double-check all connections and voltage levels before powering on.
-*/
+// See README.md for hardware safety and wiring limitations.
 
 #define SCREEN_WIDTH 128 // OLED display width, in pixels
 #define SCREEN_HEIGHT 64 // OLED display height, in pixels
@@ -87,29 +58,12 @@ int readIndex = 0;
 long total = 0;
 
 int baselineRaw = 0;
-int minRaw = 4095;  // ESP32 ADC is 12-bit (0-4095)
-int maxRaw = 0;
-
-float rawToVoltage(int raw) {
-  return raw * (3.3f / 4095.0f);  // ESP32 ADC is 12-bit
-}
+bool displayInitialized = false;
 
 int getBaselineRange() {
   int potValue = analogRead(POT_PIN);
   // Map potentiometer value to 0-200 range
   return map(potValue, 0, 4095, 0, 200);
-}
-
-// AD8317 specific constants
-const float V_MIN = 0.33f;  // Minimum output voltage
-const float V_MAX = 1.65f;  // Maximum output voltage
-const float SLOPE = -22.0f; // mV/dB
-const float INTERCEPT = 0.0f; // dBm at V_MAX (adjusted)
-
-float voltageTodBm(float voltage) {
-  if (voltage < V_MIN) return -70.0f;
-  if (voltage > V_MAX) return 0.0f;
-  return SLOPE * (voltage - V_MAX) + INTERCEPT;
 }
 
 void setup() {
@@ -121,12 +75,13 @@ void setup() {
   Wire.begin(OLED_SDA, OLED_SCL);
 
   // Try to initialize the display multiple times if needed
-  bool displayInitialized = false;
   for (int attempt = 0; attempt < 3 && !displayInitialized; attempt++) {
-    if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Wire.beginTransmission(0x3C);
+    if (Wire.endTransmission() == 0 &&
+        display.begin(SSD1306_SWITCHCAPVCC, 0x3C, true, false)) {
       displayInitialized = true;
     } else {
-      Serial.println(F("SSD1306 allocation failed, retrying..."));
+      Serial.println(F("SSD1306 initialization failed, retrying..."));
       // Perform a soft reset by reinitializing I2C
       Wire.end();
       delay(100);
@@ -136,8 +91,8 @@ void setup() {
   }
 
   if (!displayInitialized) {
-    Serial.println(F("SSD1306 allocation failed after multiple attempts"));
-    // You can decide to continue or halt the program here
+    Serial.println(F("SSD1306 initialization failed after multiple attempts"));
+    // Continue without OLED access.
   } else {
     display.clearDisplay();
     display.setTextSize(1);
@@ -161,19 +116,20 @@ void setup() {
     delay(10);
   }
   baselineRaw = sum / 100;
-  minRaw = maxRaw = baselineRaw;
 
   Serial.print(F("Baseline Raw: "));
   Serial.println(baselineRaw);
 
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.println(F("RF Signal Scanner"));
-  display.setCursor(0, 16);
-  display.print(F("Baseline: "));
-  display.println(baselineRaw);
-  display.display();
-  delay(2000);
+  if (displayInitialized) {
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println(F("RF Signal Scanner"));
+    display.setCursor(0, 16);
+    display.print(F("Baseline: "));
+    display.println(baselineRaw);
+    display.display();
+    delay(2000);
+  }
 
   for (int i = 0; i < numReadings; i++) {
     readings[i] = baselineRaw;
@@ -194,11 +150,6 @@ void loop() {
 
   int average = total / numReadings;
 
-  if (average < minRaw) minRaw = average;
-  if (average > maxRaw) maxRaw = average;
-
-  float voltage = rawToVoltage(average);
-  float dBm = voltageTodBm(voltage);
   int signalStrength = 0;
   if (baselineRange > 0) {
     signalStrength = map(average, baselineRaw, baselineRaw - baselineRange, 0, 10);
@@ -209,54 +160,38 @@ void loop() {
   Serial.print(average);
   Serial.print(F(" Range: "));
   Serial.print(baselineRange);
-  Serial.print(F(" V: "));
-  Serial.print(voltage, 3);
-  Serial.print(F("V dBm: "));
-  Serial.print(dBm, 1);
   Serial.print(F(" Strength: "));
   Serial.println(signalStrength);
 
-  display.clearDisplay();
+  if (displayInitialized) {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.println(F("Relative RF level"));
+    display.setCursor(0, 12);
+    display.print(F("Raw: "));
+    display.print(average);
+    display.setCursor(0, 22);
+    display.print(F("Range: "));
+    display.print(baselineRange);
+    display.setCursor(0, 32);
+    display.print(F("Strength: "));
+    display.print(signalStrength);
 
-  // Title
-  display.setTextSize(1);
-  display.setCursor(0, 0);
-  display.println(F("RF Signal Strength"));
-
-  // Raw value and voltage
-  display.setCursor(0, 16);
-  display.print(F("Raw: "));
-  display.print(average);
-  display.setCursor(64, 16);
-  display.print(F("V: "));
-  display.print(voltage, 2);
-  display.print(F("V"));
-
-  // Range and dBm
-  display.setCursor(0, 26);
-  display.print(F("Range: "));
-  display.print(baselineRange);
-  display.setCursor(64, 26);
-  display.print(F("dBm: "));
-  display.print(dBm, 1);
-
-  // Signal strength
-  display.setCursor(0, 36);
-  display.print(F("Strength: "));
-  display.print(signalStrength);
-
-  // Draw signal strength bars
-  int barWidth = 12;
-  int barSpacing = 2;
-  int startX = (SCREEN_WIDTH - (barWidth * 10 + barSpacing * 9)) / 2;
-  int barMaxHeight = 20;
-
-  for (int i = 0; i < 10; i++) {
-    int barHeight = (i < signalStrength) ? map(i, 0, 9, 5, barMaxHeight) : 2;
-    display.fillRect(startX + i * (barWidth + barSpacing), SCREEN_HEIGHT - barHeight, barWidth, barHeight, SSD1306_WHITE);
+    constexpr int barCount = 10;
+    constexpr int barWidth = 11;
+    constexpr int barSpacing = 2;
+    constexpr int graphWidth = barCount * barWidth + (barCount - 1) * barSpacing;
+    constexpr int startX = (SCREEN_WIDTH - graphWidth) / 2;
+    static_assert(graphWidth <= SCREEN_WIDTH, "Bars must fit on OLED");
+    constexpr int barMaxHeight = 20;
+    for (int i = 0; i < barCount; ++i) {
+      int barHeight = (i < signalStrength) ? map(i, 0, 9, 5, barMaxHeight) : 2;
+      display.fillRect(startX + i * (barWidth + barSpacing),
+                       SCREEN_HEIGHT - barHeight, barWidth, barHeight, SSD1306_WHITE);
+    }
+    display.display();
   }
-
-  display.display();
 
   // Beep based on signal strength
   if (signalStrength > 0) {
